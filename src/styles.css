@@ -200,13 +200,13 @@ h2 {
 }
 
 .button {
-  min-height: 42px;
+  min-height: 36px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 0 14px;
+  border-radius: 7px;
+  padding: 0 12px;
   font-weight: 700;
   text-decoration: none;
   cursor: pointer;
@@ -356,16 +356,16 @@ h2 {
 .summary-strip {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
-  margin: 14px 0;
+  gap: 8px;
+  margin: 12px 0;
 }
 
 .metric {
-  min-height: 94px;
+  min-height: 76px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--surface);
-  padding: 14px;
+  padding: 11px 12px;
 }
 
 .metric span {
@@ -375,10 +375,21 @@ h2 {
 
 .metric strong {
   display: block;
-  margin-top: 8px;
-  font-size: 1.85rem;
+  margin-top: 4px;
+  font-size: 1.55rem;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+
+.metric small {
+  display: block;
+  margin-top: 5px;
+  color: var(--soft);
+  font-size: 0.72rem;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .metric.good {
@@ -401,9 +412,9 @@ h2 {
 .results-toolbar {
   display: flex;
   justify-content: space-between;
-  gap: 14px;
+  gap: 10px;
   align-items: center;
-  padding: 12px;
+  padding: 10px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -414,15 +425,15 @@ h2 {
 }
 
 .tab {
-  min-height: 40px;
+  min-height: 36px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--surface);
   color: var(--muted);
-  padding: 0 12px;
+  padding: 0 10px;
   cursor: pointer;
 }
 
@@ -440,8 +451,45 @@ h2 {
 .download-group {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+}
+
+.download-group .button {
+  font-size: 0.9rem;
+  min-height: 36px;
+}
+
+.result-context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.3;
+}
+
+.result-context strong {
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.result-context.good {
+  background: var(--good-soft);
+}
+
+.result-context.warn {
+  background: var(--warn-soft);
+}
+
+.result-context.info {
+  background: var(--info-soft);
+}
+
+.result-context.neutral {
+  background: var(--surface-2);
 }
 
 .download-placeholder {
@@ -449,7 +497,7 @@ h2 {
 }
 
 .table-shell {
-  max-height: 560px;
+  max-height: min(42vh, 430px);
   overflow: auto;
   background: var(--surface);
 }
@@ -458,16 +506,17 @@ table {
   width: 100%;
   border-collapse: collapse;
   min-width: 760px;
+  table-layout: fixed;
 }
 
 th,
 td {
   border-bottom: 1px solid var(--line);
-  padding: 10px 12px;
+  padding: 7px 10px;
   text-align: left;
-  vertical-align: top;
-  font-size: 0.9rem;
-  line-height: 1.42;
+  vertical-align: middle;
+  font-size: 0.82rem;
+  line-height: 1.28;
 }
 
 th {
@@ -476,9 +525,17 @@ th {
   z-index: 1;
   background: var(--surface-2);
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.02em;
+}
+
+th span {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 tbody tr:hover {
@@ -486,8 +543,10 @@ tbody tr:hover {
 }
 
 td {
-  max-width: 420px;
-  word-break: break-word;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .old-value {

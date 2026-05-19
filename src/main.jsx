@@ -81,14 +81,12 @@ function App() {
       try {
         const header = await callWorker("header", { file });
         if (fileLoadTokens.current[side] !== token) return;
-        startTransition(() => {
-          setFiles((current) => ({ ...current, [side]: file }));
-          setHeaders((current) => ({
-            ...current,
-            [side === "oldFile" ? "oldHeader" : "newHeader"]: header,
-          }));
-          setResult(null);
-        });
+        setFiles((current) => ({ ...current, [side]: file }));
+        setHeaders((current) => ({
+          ...current,
+          [side === "oldFile" ? "oldHeader" : "newHeader"]: header,
+        }));
+        setResult(null);
         setStatus({ tone: "ready", text: "Headers loaded. Confirm key columns, then compare." });
       } catch (error) {
         if (fileLoadTokens.current[side] !== token) return;
@@ -156,6 +154,7 @@ function App() {
   const summary = result?.summary ?? initialSummary;
   const previewRows = result?.preview?.[activeTab] ?? [];
   const tableColumns = getTableColumns(activeTab, result?.summary);
+  const resultContext = getResultContext(activeTab, result?.summary);
 
   return (
     <main className="app-shell">
@@ -219,10 +218,10 @@ function App() {
       </section>
 
       <section className="summary-strip" aria-label="Comparison summary">
-        <Metric label="Old rows" value={summary.oldRows} />
-        <Metric label="New rows" value={summary.newRows} />
-        <Metric label="Added" value={summary.addedRows} tone="good" />
-        <Metric label="Removed" value={summary.removedRows} tone="warn" />
+        <Metric label="Old file" value={summary.oldRows} hint={fileName(summary.oldFile)} />
+        <Metric label="New file" value={summary.newRows} hint={fileName(summary.newFile)} />
+        <Metric label="Only in new" value={summary.addedRows} hint="not in old file" tone="good" />
+        <Metric label="Missing in new" value={summary.removedRows} hint="only in old file" tone="warn" />
         <Metric label="Changed rows" value={summary.changedRows} tone="info" />
         <Metric label="Changed cells" value={summary.changedCells} tone="info" />
       </section>
@@ -232,6 +231,7 @@ function App() {
           <Tabs activeTab={activeTab} result={result} onChange={setActiveTab} />
           <Downloads result={result} />
         </div>
+        <ResultContext context={resultContext} />
         <ResultsTable columns={tableColumns} rows={previewRows} />
       </section>
     </main>
@@ -358,11 +358,12 @@ function StatusPill({ status }) {
   );
 }
 
-function Metric({ label, value, tone = "neutral" }) {
+function Metric({ label, value, hint, tone = "neutral" }) {
   return (
     <article className={`metric ${tone}`}>
       <span>{label}</span>
       <strong>{value}</strong>
+      {hint ? <small title={hint}>{hint}</small> : null}
     </article>
   );
 }
@@ -371,9 +372,9 @@ function Tabs({ activeTab, result, onChange }) {
   const counts = result?.summary ?? {};
   const tabs = [
     ["changedCells", "Changed", counts.changedCells],
-    ["addedRows", "Added", counts.addedRows],
-    ["removedRows", "Removed", counts.removedRows],
-    ["duplicates", "Duplicates", counts.duplicateKeys],
+    ["addedRows", "Only in new", counts.addedRows],
+    ["removedRows", "Missing in new", counts.removedRows],
+    ["duplicates", "Dupes", counts.duplicateKeys],
   ];
 
   return (
@@ -399,8 +400,8 @@ function Downloads({ result }) {
     if (!result) return [];
     return [
       ["changed_cells.csv", result.downloads.changedCells],
-      ["added_rows.csv", result.downloads.addedRows],
-      ["removed_rows.csv", result.downloads.removedRows],
+      ["only_in_new.csv", result.downloads.addedRows],
+      ["missing_in_new.csv", result.downloads.removedRows],
       ["duplicate_keys.csv", result.downloads.duplicates],
     ].map(([name, content]) => {
       const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
@@ -423,6 +424,17 @@ function Downloads({ result }) {
   );
 }
 
+function ResultContext({ context }) {
+  if (!context) return null;
+
+  return (
+    <div className={`result-context ${context.tone}`}>
+      <strong>{context.title}</strong>
+      <span>{context.description}</span>
+    </div>
+  );
+}
+
 function ResultsTable({ columns, rows }) {
   return (
     <div className="table-shell">
@@ -430,7 +442,9 @@ function ResultsTable({ columns, rows }) {
         <thead>
           <tr>
             {columns.map((column) => (
-              <th key={column}>{column}</th>
+              <th key={column} title={column}>
+                <span>{column}</span>
+              </th>
             ))}
           </tr>
         </thead>
@@ -439,7 +453,11 @@ function ResultsTable({ columns, rows }) {
             rows.map((row, index) => (
               <tr key={`${JSON.stringify(row)}-${index}`}>
                 {columns.map((column) => (
-                  <td className={column === "Old value" ? "old-value" : column === "New value" ? "new-value" : ""} key={column}>
+                  <td
+                    className={column === "Old value" ? "old-value" : column === "New value" ? "new-value" : ""}
+                    key={column}
+                    title={row[column] ?? ""}
+                  >
                     {row[column] ?? ""}
                   </td>
                 ))}
@@ -479,6 +497,48 @@ function getTableColumns(tab, summary) {
   if (tab === "changedCells") return [...summary.keyColumns, "Column", "Old value", "New value"];
   if (tab === "duplicates") return ["Side", ...summary.keyColumns, "Count"];
   return [...summary.keyColumns, ...summary.compareColumns];
+}
+
+function getResultContext(tab, summary) {
+  if (!summary) return null;
+
+  const oldFile = fileName(summary.oldFile);
+  const newFile = fileName(summary.newFile);
+
+  if (tab === "addedRows") {
+    return {
+      tone: "good",
+      title: "Only in new file",
+      description: `Rows in ${newFile} that were not found in ${oldFile}.`,
+    };
+  }
+
+  if (tab === "removedRows") {
+    return {
+      tone: "warn",
+      title: `Missing in new file (${summary.newRows} rows)`,
+      description: `Rows in ${oldFile} that were not found in ${newFile}. Use this tab to see what is missing from the ${summary.newRows}-row file.`,
+    };
+  }
+
+  if (tab === "duplicates") {
+    return {
+      tone: "neutral",
+      title: "Duplicate keys",
+      description: "Keys appearing more than once. Review these before relying on row-level differences.",
+    };
+  }
+
+  return {
+    tone: "info",
+    title: "Changed in both files",
+    description: `Rows with matching keys in ${oldFile} and ${newFile}, with at least one changed value.`,
+  };
+}
+
+function fileName(value) {
+  if (!value || value === "-") return "";
+  return String(value).split(/[\\/]/).pop();
 }
 
 function formatBytes(bytes) {
