@@ -10,17 +10,17 @@ async function* csvRecords(file) {
   while (true) {
     const { value, done } = await reader.read();
     text += done ? decoder.decode() : decoder.decode(value, { stream: true });
-    let i = 0;
+    let index = 0;
 
-    while (i < text.length) {
-      const char = text[i];
+    while (index < text.length) {
+      const char = text[index];
       sawAny = true;
 
       if (inQuotes) {
         if (char === '"') {
-          if (text[i + 1] === '"') {
+          if (text[index + 1] === '"') {
             field += '"';
-            i += 2;
+            index += 2;
             continue;
           }
           inQuotes = false;
@@ -42,7 +42,7 @@ async function* csvRecords(file) {
         field += char;
       }
 
-      i += 1;
+      index += 1;
     }
 
     text = "";
@@ -59,7 +59,7 @@ async function readHeader(file) {
   for await (const row of csvRecords(file)) {
     return row.map((column, index) => (index === 0 ? column.replace(/^\uFEFF/, "") : column));
   }
-  throw new Error(`${file.name} is empty`);
+  throw new Error(`${file.name} is empty.`);
 }
 
 function keyFor(row, indexes) {
@@ -70,8 +70,8 @@ function fnv1aHash(values) {
   let hash = 2166136261;
   for (const value of values) {
     const text = String(value ?? "");
-    for (let i = 0; i < text.length; i += 1) {
-      hash ^= text.charCodeAt(i);
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
       hash = Math.imul(hash, 16777619);
     }
     hash ^= 31;
@@ -115,18 +115,19 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
   const oldIndexes = new Map(oldHeader.map((column, index) => [column, index]));
   const newIndexes = new Map(newHeader.map((column, index) => [column, index]));
   const ignored = new Set(ignoredColumns);
-  const compareColumns = oldHeader.filter((column) => newIndexes.has(column) && !ignored.has(column));
+  const keys = new Set(keyColumns);
+  const compareColumns = oldHeader.filter((column) => newIndexes.has(column) && !ignored.has(column) && !keys.has(column));
   const keyOldIndexes = keyColumns.map((column) => oldIndexes.get(column));
   const keyNewIndexes = keyColumns.map((column) => newIndexes.get(column));
   const compareOldIndexes = compareColumns.map((column) => oldIndexes.get(column));
   const compareNewIndexes = compareColumns.map((column) => newIndexes.get(column));
 
   if (keyOldIndexes.some((index) => index === undefined) || keyNewIndexes.some((index) => index === undefined)) {
-    throw new Error("Selected key column is missing from one file");
+    throw new Error("One or more selected key columns are missing from a file.");
   }
 
   const oldRows = new Map();
-  const duplicates = [];
+  const duplicateCounts = new Map();
   let oldCount = 0;
   let newCount = 0;
 
@@ -138,8 +139,9 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
     }
     oldCount += 1;
     const key = keyFor(row, keyOldIndexes);
+    const oldDuplicateCount = duplicateCounts.get(`Old:${key}`) ?? 0;
     if (oldRows.has(key)) {
-      duplicates.push({ Side: "Old", ...keyObject(keyColumns, key), Count: 2 });
+      duplicateCounts.set(`Old:${key}`, oldDuplicateCount + 1);
       oldRows.get(key).duplicate = true;
       continue;
     }
@@ -156,8 +158,9 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
   const addedRows = [];
   const removedRows = [];
   const changedCells = [];
-  let changedRows = 0;
   const newSeen = new Set();
+  const duplicates = [];
+  let changedRows = 0;
 
   first = true;
   for await (const row of csvRecords(newFile)) {
@@ -171,7 +174,7 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
     const newRow = rowObject(compareColumns, newValues);
 
     if (newSeen.has(key)) {
-      duplicates.push({ Side: "New", ...keyObject(keyColumns, key), Count: 2 });
+      duplicateCounts.set(`New:${key}`, (duplicateCounts.get(`New:${key}`) ?? 0) + 1);
       continue;
     }
     newSeen.add(key);
@@ -204,6 +207,13 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
     if (!old.seen && !old.duplicate) {
       removedRows.push({ ...keyObject(keyColumns, key), ...old.row });
     }
+  }
+
+  for (const [compoundKey, count] of duplicateCounts.entries()) {
+    const separator = compoundKey.indexOf(":");
+    const side = compoundKey.slice(0, separator);
+    const key = compoundKey.slice(separator + 1);
+    duplicates.push({ Side: side, ...keyObject(keyColumns, key), Count: count + 1 });
   }
 
   const changedHeaders = [...keyColumns, "Column", "Old value", "New value"];
@@ -248,4 +258,3 @@ self.addEventListener("message", async (event) => {
     self.postMessage({ id, ok: false, error: error.message || String(error) });
   }
 });
-
