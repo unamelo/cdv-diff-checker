@@ -109,6 +109,47 @@ function keyObject(keyColumns, keyText) {
   return output;
 }
 
+function addGroupedRow(groups, key, entry) {
+  const rows = groups.get(key);
+  if (rows) {
+    rows.push(entry);
+    return;
+  }
+  groups.set(key, [entry]);
+}
+
+function duplicateRows(groups, side, keyColumns) {
+  const duplicates = [];
+  for (const [key, rows] of groups.entries()) {
+    if (rows.length > 1) {
+      duplicates.push({ Side: side, ...keyObject(keyColumns, key), Count: rows.length });
+    }
+  }
+  return duplicates;
+}
+
+function matchExactRows(oldRows, newRows) {
+  const oldByHash = new Map();
+  oldRows.forEach((row, index) => {
+    const indexes = oldByHash.get(row.hash) ?? [];
+    indexes.push(index);
+    oldByHash.set(row.hash, indexes);
+  });
+
+  newRows.forEach((newRow) => {
+    const indexes = oldByHash.get(newRow.hash);
+    while (indexes?.length) {
+      const oldIndex = indexes.shift();
+      const oldRow = oldRows[oldIndex];
+      if (!oldRow.matched) {
+        oldRow.matched = true;
+        newRow.matched = true;
+        return;
+      }
+    }
+  });
+}
+
 async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
   const oldHeader = await readHeader(oldFile);
   const newHeader = await readHeader(newFile);
@@ -126,8 +167,8 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
     throw new Error("One or more selected key columns are missing from a file.");
   }
 
-  const oldRows = new Map();
-  const duplicateCounts = new Map();
+  const oldGroups = new Map();
+  const newGroups = new Map();
   let oldCount = 0;
   let newCount = 0;
 
@@ -139,27 +180,18 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
     }
     oldCount += 1;
     const key = keyFor(row, keyOldIndexes);
-    const oldDuplicateCount = duplicateCounts.get(`Old:${key}`) ?? 0;
-    if (oldRows.has(key)) {
-      duplicateCounts.set(`Old:${key}`, oldDuplicateCount + 1);
-      oldRows.get(key).duplicate = true;
-      continue;
-    }
     const values = compareOldIndexes.map((index) => row[index] ?? "");
-    oldRows.set(key, {
+    addGroupedRow(oldGroups, key, {
       values,
       row: rowObject(compareColumns, values),
       hash: fnv1aHash(values),
-      seen: false,
-      duplicate: false,
+      matched: false,
     });
   }
 
   const addedRows = [];
   const removedRows = [];
   const changedCells = [];
-  const newSeen = new Set();
-  const duplicates = [];
   let changedRows = 0;
 
   first = true;
@@ -171,29 +203,44 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
     newCount += 1;
     const key = keyFor(row, keyNewIndexes);
     const newValues = compareNewIndexes.map((index) => row[index] ?? "");
-    const newRow = rowObject(compareColumns, newValues);
+    addGroupedRow(newGroups, key, {
+      values: newValues,
+      row: rowObject(compareColumns, newValues),
+      hash: fnv1aHash(newValues),
+      matched: false,
+    });
+  }
 
-    if (newSeen.has(key)) {
-      duplicateCounts.set(`New:${key}`, (duplicateCounts.get(`New:${key}`) ?? 0) + 1);
-      continue;
-    }
-    newSeen.add(key);
+  const duplicates = [
+    ...duplicateRows(oldGroups, "Old", keyColumns),
+    ...duplicateRows(newGroups, "New", keyColumns),
+  ];
+  const allKeys = new Set([...oldGroups.keys(), ...newGroups.keys()]);
 
-    const old = oldRows.get(key);
-    if (!old) {
-      addedRows.push({ ...keyObject(keyColumns, key), ...newRow });
-      continue;
-    }
+  for (const key of allKeys) {
+    const oldRows = oldGroups.get(key) ?? [];
+    const newRows = newGroups.get(key) ?? [];
+    const keyValues = keyObject(keyColumns, key);
 
-    old.seen = true;
-    if (old.hash !== fnv1aHash(newValues)) {
+    matchExactRows(oldRows, newRows);
+
+    const unmatchedOldRows = oldRows.filter((row) => !row.matched);
+    const unmatchedNewRows = newRows.filter((row) => !row.matched);
+    const changedPairCount = Math.min(unmatchedOldRows.length, unmatchedNewRows.length);
+
+    for (let index = 0; index < changedPairCount; index += 1) {
+      const oldRow = unmatchedOldRows[index];
+      const newRow = unmatchedNewRows[index];
+      oldRow.matched = true;
+      newRow.matched = true;
       changedRows += 1;
-      compareColumns.forEach((column, index) => {
-        const oldValue = old.values[index] ?? "";
-        const newValue = newValues[index] ?? "";
+
+      compareColumns.forEach((column, columnIndex) => {
+        const oldValue = oldRow.values[columnIndex] ?? "";
+        const newValue = newRow.values[columnIndex] ?? "";
         if (oldValue !== newValue) {
           changedCells.push({
-            ...keyObject(keyColumns, key),
+            ...keyValues,
             Column: column,
             "Old value": oldValue,
             "New value": newValue,
@@ -201,19 +248,13 @@ async function compareCsv({ oldFile, newFile, keyColumns, ignoredColumns }) {
         }
       });
     }
-  }
 
-  for (const [key, old] of oldRows.entries()) {
-    if (!old.seen && !old.duplicate) {
-      removedRows.push({ ...keyObject(keyColumns, key), ...old.row });
-    }
-  }
-
-  for (const [compoundKey, count] of duplicateCounts.entries()) {
-    const separator = compoundKey.indexOf(":");
-    const side = compoundKey.slice(0, separator);
-    const key = compoundKey.slice(separator + 1);
-    duplicates.push({ Side: side, ...keyObject(keyColumns, key), Count: count + 1 });
+    oldRows
+      .filter((row) => !row.matched)
+      .forEach((row) => removedRows.push({ ...keyValues, ...row.row }));
+    newRows
+      .filter((row) => !row.matched)
+      .forEach((row) => addedRows.push({ ...keyValues, ...row.row }));
   }
 
   const changedHeaders = [...keyColumns, "Column", "Old value", "New value"];
