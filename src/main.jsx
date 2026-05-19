@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, startTransition } from "react";
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 
@@ -42,22 +42,22 @@ function App() {
     return () => worker.removeEventListener("message", handleMessage);
   }, []);
 
-  const callWorker = useCallback(
-    (type, payload) => {
-      workerRequestId.current += 1;
-      const id = workerRequestId.current;
-      worker.postMessage({ id, type, payload });
-      return new Promise((resolve, reject) => {
-        pendingRequests.current.set(id, { resolve, reject });
-      });
-    },
-    [],
-  );
+  const callWorker = useCallback((type, payload) => {
+    workerRequestId.current += 1;
+    const id = workerRequestId.current;
+    worker.postMessage({ id, type, payload });
+    return new Promise((resolve, reject) => {
+      pendingRequests.current.set(id, { resolve, reject });
+    });
+  }, []);
 
   const commonColumns = useMemo(
     () => headers.oldHeader.filter((column) => headers.newHeader.includes(column)),
     [headers.oldHeader, headers.newHeader],
   );
+
+  const selectedFileCount = Number(Boolean(files.oldFile)) + Number(Boolean(files.newFile));
+  const keyColumnMeta = keyColumns.length === 1 ? "1 key column" : `${keyColumns.length} key columns`;
 
   useEffect(() => {
     const guessed = guessKeyColumns(commonColumns);
@@ -87,7 +87,7 @@ function App() {
           [side === "oldFile" ? "oldHeader" : "newHeader"]: header,
         }));
         setResult(null);
-        setStatus({ tone: "ready", text: "Headers loaded. Confirm key columns, then compare." });
+        setStatus({ tone: "ready", text: "Headers loaded. Confirm the row key, then compare." });
       } catch (error) {
         if (fileLoadTokens.current[side] !== token) return;
         setStatus({ tone: "error", text: error.message });
@@ -103,7 +103,7 @@ function App() {
     compareToken.current += 1;
     const token = compareToken.current;
     setIsComparing(true);
-    setStatus({ tone: "working", text: "Comparing rows in your browser." });
+    setStatus({ tone: "working", text: "Comparing rows locally in your browser." });
     try {
       const nextResult = await callWorker("compare", {
         oldFile: files.oldFile,
@@ -117,7 +117,7 @@ function App() {
         setActiveTab("changedCells");
       });
       const duplicateText = nextResult.summary.duplicateKeys
-        ? ` ${nextResult.summary.duplicateKeys} duplicate keys need review.`
+        ? ` ${formatNumber(nextResult.summary.duplicateKeys)} duplicate keys need review.`
         : "";
       setStatus({ tone: "done", text: `Comparison complete.${duplicateText}` });
     } catch (error) {
@@ -155,15 +155,20 @@ function App() {
   const previewRows = result?.preview?.[activeTab] ?? [];
   const tableColumns = getTableColumns(activeTab, result?.summary);
   const resultContext = getResultContext(activeTab, result?.summary);
+  const activeTotal = getActiveTotal(activeTab, result?.summary);
 
   return (
     <main className="app-shell">
-      <Header onLoadSample={loadSample} />
+      <Header onLoadSample={loadSample} onReset={reset} />
 
-      <section className="workflow-grid" aria-label="CSV comparison setup">
-        <div className="file-panel">
-          <SectionTitle eyebrow="Step 1" title="Choose CSV pair" />
-          <div className="file-stack">
+      <section className="workbench" aria-label="CSV comparison setup">
+        <div className="upload-panel">
+          <PanelHeader
+            eyebrow="Files"
+            title="Upload the two CSV exports"
+            meta={`${selectedFileCount}/2 selected`}
+          />
+          <div className="file-grid">
             <FilePicker
               key={`old-${resetSerial}`}
               label="Old file"
@@ -181,34 +186,30 @@ function App() {
           </div>
         </div>
 
-        <div className="setup-panel">
-          <div className="setup-header">
-            <SectionTitle eyebrow="Step 2" title="Match rows" />
-            <button className="button secondary" type="button" onClick={reset}>
-              Reset
-            </button>
-          </div>
-
+        <div className="match-panel">
+          <PanelHeader
+            eyebrow="Match"
+            title="Choose how rows line up"
+            meta={keyColumns.length ? keyColumnMeta : "No key selected"}
+          />
           <ColumnSelector
-            title="Key columns"
-            help="Rows with the same key are compared."
+            title="Row key"
+            help="Pick the columns that identify the same row in both files."
             columns={commonColumns}
             selectedColumns={keyColumns}
             onChange={setKeyColumns}
-            emptyText="Shared columns appear after both files are selected."
+            emptyText="Shared columns appear here after both files are selected."
           />
-
           <ColumnSelector
-            title="Ignore columns"
-            help="Skip timestamps, generated IDs, or fields you do not care about."
+            title="Ignore"
+            help="Exclude fields such as generated timestamps or fields you do not care about."
             columns={commonColumns.filter((column) => !keyColumns.includes(column))}
             selectedColumns={ignoredColumns}
             onChange={setIgnoredColumns}
             compact
             emptyText="No optional columns yet."
           />
-
-          <div className="action-row">
+          <div className="compare-row">
             <button className="button primary" type="button" disabled={!canCompare} onClick={compare}>
               {isComparing ? "Comparing…" : "Compare files"}
             </button>
@@ -217,50 +218,63 @@ function App() {
         </div>
       </section>
 
-      <section className="summary-strip" aria-label="Comparison summary">
+      <section className="audit-strip" aria-label="Comparison summary">
         <Metric label="Old file" value={summary.oldRows} hint={fileName(summary.oldFile)} />
         <Metric label="New file" value={summary.newRows} hint={fileName(summary.newFile)} />
         <Metric label="Only in new" value={summary.addedRows} hint="not in old file" tone="good" />
         <Metric label="Missing in new" value={summary.removedRows} hint="only in old file" tone="warn" />
-        <Metric label="Changed rows" value={summary.changedRows} tone="info" />
-        <Metric label="Changed cells" value={summary.changedCells} tone="info" />
+        <Metric label="Changed rows" value={summary.changedRows} hint="same key, different data" tone="info" />
+        <Metric label="Changed cells" value={summary.changedCells} hint="cell-level changes" tone="info" />
       </section>
 
-      <section className="results-panel" aria-label="Comparison results">
-        <div className="results-toolbar">
+      <section className="results-layout" aria-label="Comparison results">
+        <aside className="result-sidebar">
+          <div>
+            <p className="rail-label">Review</p>
+            <h2>Diff rows</h2>
+          </div>
           <Tabs activeTab={activeTab} result={result} onChange={setActiveTab} />
           <Downloads result={result} />
+        </aside>
+
+        <div className="result-workspace">
+          <ResultContext context={resultContext} rowCount={activeTotal} previewCount={previewRows.length} />
+          <ResultsTable columns={tableColumns} rows={previewRows} />
         </div>
-        <ResultContext context={resultContext} />
-        <ResultsTable columns={tableColumns} rows={previewRows} />
       </section>
     </main>
   );
 }
 
-function Header({ onLoadSample }) {
+function Header({ onLoadSample, onReset }) {
   return (
     <header className="app-header">
       <div>
-        <p className="product-kicker">Local CSV comparison</p>
+        <p className="product-kicker">Browser-only CSV review</p>
         <h1>CSV Diff Checker</h1>
-        <p className="header-copy">Find added, removed, and changed rows without sending files to a server.</p>
+        <p className="header-copy">Upload two exports, choose the row key, then review what changed, what is only in the new file, and what is missing from it.</p>
       </div>
       <div className="header-actions">
-        <span className="privacy-badge">Browser only</span>
+        <span className="privacy-badge">Local files never leave this browser</span>
         <button className="button secondary" type="button" onClick={onLoadSample}>
           Try sample
+        </button>
+        <button className="button ghost" type="button" onClick={onReset}>
+          Reset
         </button>
       </div>
     </header>
   );
 }
 
-function SectionTitle({ eyebrow, title }) {
+function PanelHeader({ eyebrow, title, meta }) {
   return (
-    <div className="section-title">
-      <p>{eyebrow}</p>
-      <h2>{title}</h2>
+    <div className="panel-header">
+      <div>
+        <p>{eyebrow}</p>
+        <h2>{title}</h2>
+      </div>
+      <span>{meta}</span>
     </div>
   );
 }
@@ -279,7 +293,7 @@ function FilePicker({ label, file, header, onFile }) {
 
   return (
     <div
-      className={`file-picker ${dragging ? "is-dragging" : ""}`}
+      className={`file-picker ${file ? "has-file" : ""} ${dragging ? "is-dragging" : ""}`}
       onDragEnter={(event) => {
         event.preventDefault();
         setDragging(true);
@@ -292,10 +306,12 @@ function FilePicker({ label, file, header, onFile }) {
         handleFiles(event.dataTransfer.files);
       }}
     >
-      <div>
+      <div className="file-copy">
         <span className="file-label">{label}</span>
         <strong>{file?.name ?? "Drop CSV here"}</strong>
-        <small>{file ? `${formatBytes(file.size)} · ${header.length} columns` : "or choose a file from your computer"}</small>
+        <small>
+          {file ? `${formatBytes(file.size)} · ${formatNumber(header.length)} columns` : "or browse from your computer"}
+        </small>
       </div>
       <button className="button secondary" type="button" onClick={() => inputRef.current?.click()}>
         Browse
@@ -307,6 +323,7 @@ function FilePicker({ label, file, header, onFile }) {
         name={`${label.toLowerCase().replaceAll(" ", "-")}-csv`}
         tabIndex={-1}
         accept=".csv,text/csv"
+        aria-label={`Choose ${label.toLowerCase()} CSV`}
         onChange={(event) => handleFiles(event.target.files)}
       />
     </div>
@@ -314,7 +331,7 @@ function FilePicker({ label, file, header, onFile }) {
 }
 
 function ColumnSelector({ title, help, columns, selectedColumns, onChange, compact = false, emptyText }) {
-  const selected = new Set(selectedColumns);
+  const selected = useMemo(() => new Set(selectedColumns), [selectedColumns]);
 
   const toggle = useCallback(
     (column) => {
@@ -328,7 +345,10 @@ function ColumnSelector({ title, help, columns, selectedColumns, onChange, compa
 
   return (
     <fieldset className={`column-selector ${compact ? "compact" : ""}`}>
-      <legend>{title}</legend>
+      <div className="selector-heading">
+        <legend>{title}</legend>
+        <span>{selectedColumns.length ? `${selectedColumns.length} selected` : "None selected"}</span>
+      </div>
       <p>{help}</p>
       {columns.length ? (
         <div className="column-grid">
@@ -362,7 +382,7 @@ function Metric({ label, value, hint, tone = "neutral" }) {
   return (
     <article className={`metric ${tone}`}>
       <span>{label}</span>
-      <strong>{value}</strong>
+      <strong>{formatNumber(value)}</strong>
       {hint ? <small title={hint}>{hint}</small> : null}
     </article>
   );
@@ -371,24 +391,26 @@ function Metric({ label, value, hint, tone = "neutral" }) {
 function Tabs({ activeTab, result, onChange }) {
   const counts = result?.summary ?? {};
   const tabs = [
-    ["changedCells", "Changed", counts.changedCells],
-    ["addedRows", "Only in new", counts.addedRows],
-    ["removedRows", "Missing in new", counts.removedRows],
-    ["duplicates", "Dupes", counts.duplicateKeys],
+    ["changedCells", "Changed cells", counts.changedCells, "Cell values that changed inside matched rows"],
+    ["addedRows", "Only in new", counts.addedRows, "Rows found in the new file only"],
+    ["removedRows", "Missing in new", counts.removedRows, "Rows found in the old file only"],
+    ["duplicates", "Duplicate keys", counts.duplicateKeys, "Keys repeated in either file"],
   ];
 
   return (
     <div className="tabs" role="group" aria-label="Result type">
-      {tabs.map(([id, label, count]) => (
+      {tabs.map(([id, label, count, help]) => (
         <button
           className={activeTab === id ? "tab active" : "tab"}
           type="button"
           aria-pressed={activeTab === id}
+          aria-label={`${label}, ${formatNumber(count ?? 0)} results. ${help}`}
           key={id}
           onClick={() => onChange(id)}
         >
           <span>{label}</span>
-          <strong>{count ?? 0}</strong>
+          <strong>{formatNumber(count ?? 0)}</strong>
+          <small>{help}</small>
         </button>
       ))}
     </div>
@@ -411,10 +433,11 @@ function Downloads({ result }) {
 
   useEffect(() => () => links.forEach((link) => URL.revokeObjectURL(link.url)), [links]);
 
-  if (!result) return <span className="download-placeholder">Downloads appear after comparison.</span>;
+  if (!result) return <span className="download-placeholder">Download files appear after comparison.</span>;
 
   return (
     <div className="download-group" aria-label="Download result CSVs">
+      <p>Export</p>
       {links.map((link) => (
         <a className="button secondary" href={link.url} download={link.name} key={link.name}>
           {link.name}
@@ -424,13 +447,27 @@ function Downloads({ result }) {
   );
 }
 
-function ResultContext({ context }) {
-  if (!context) return null;
+function ResultContext({ context, rowCount, previewCount }) {
+  if (!context) {
+    return (
+      <div className="result-context neutral">
+        <div>
+          <strong>No comparison yet</strong>
+          <span>Upload both files and compare to preview the first 500 result rows here.</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`result-context ${context.tone}`}>
-      <strong>{context.title}</strong>
-      <span>{context.description}</span>
+      <div>
+        <strong>{context.title}</strong>
+        <span>{context.description}</span>
+      </div>
+      <p>
+        Showing {formatNumber(previewCount)} of {formatNumber(rowCount)}
+      </p>
     </div>
   );
 }
@@ -499,6 +536,14 @@ function getTableColumns(tab, summary) {
   return [...summary.keyColumns, ...summary.compareColumns];
 }
 
+function getActiveTotal(tab, summary) {
+  if (!summary) return 0;
+  if (tab === "changedCells") return summary.changedCells;
+  if (tab === "addedRows") return summary.addedRows;
+  if (tab === "removedRows") return summary.removedRows;
+  return summary.duplicateKeys;
+}
+
 function getResultContext(tab, summary) {
   if (!summary) return null;
 
@@ -508,16 +553,16 @@ function getResultContext(tab, summary) {
   if (tab === "addedRows") {
     return {
       tone: "good",
-      title: "Only in new file",
-      description: `Rows in ${newFile} that were not found in ${oldFile}.`,
+      title: `Only in ${newFile}`,
+      description: `Rows found in ${newFile} that were not found in ${oldFile}.`,
     };
   }
 
   if (tab === "removedRows") {
     return {
       tone: "warn",
-      title: `Missing in new file (${summary.newRows} rows)`,
-      description: `Rows in ${oldFile} that were not found in ${newFile}. Use this tab to see what is missing from the ${summary.newRows}-row file.`,
+      title: `Missing from ${newFile}`,
+      description: `Rows found in ${oldFile} that were not found in ${newFile}.`,
     };
   }
 
@@ -525,7 +570,7 @@ function getResultContext(tab, summary) {
     return {
       tone: "neutral",
       title: "Duplicate keys",
-      description: "Keys appearing more than once. Review these before relying on row-level differences.",
+      description: "Repeated keys can make row matching ambiguous. Review these before relying on row-level differences.",
     };
   }
 
@@ -546,6 +591,11 @@ function formatBytes(bytes) {
   const units = ["B", "KB", "MB", "GB"];
   const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   return `${(bytes / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
+}
+
+function formatNumber(value) {
+  if (value === "-" || value === undefined || value === null || value === "") return value ?? "";
+  return new Intl.NumberFormat().format(Number(value));
 }
 
 createRoot(document.getElementById("root")).render(<App />);
