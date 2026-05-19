@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CDV Diff Checker</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">CSV comparison</p>
+          <h1>CDV Diff Checker</h1>
+        </div>
+        <p class="privacy">Local browser processing</p>
+      </header>
+
+      <section class="workspace">
+        <div class="inputs">
+          <label class="dropzone" id="oldDrop">
+            <span class="dropzone-label">Old CSV</span>
+            <strong id="oldName">Choose file</strong>
+            <small id="oldMeta">No file selected</small>
+            <input id="oldFile" type="file" accept=".csv,text/csv">
+          </label>
+
+          <label class="dropzone" id="newDrop">
+            <span class="dropzone-label">New CSV</span>
+            <strong id="newName">Choose file</strong>
+            <small id="newMeta">No file selected</small>
+            <input id="newFile" type="file" accept=".csv,text/csv">
+          </label>
+        </div>
+
+        <div class="control-panel">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">Match rows by</p>
+              <h2>Key columns</h2>
+            </div>
+            <button class="ghost" id="clearBtn" type="button">Clear</button>
+          </div>
+
+          <div id="keyColumns" class="column-list empty-state">Select two CSV files</div>
+
+          <details class="ignored">
+            <summary>Ignored columns</summary>
+            <div id="ignoreColumns" class="column-list"></div>
+          </details>
+
+          <button class="primary" id="compareBtn" type="button" disabled>Compare</button>
+          <p id="status" class="status">Waiting for files</p>
+        </div>
+      </section>
+
+      <section class="summary-grid" id="summaryGrid" aria-live="polite">
+        <article>
+          <span>Added</span>
+          <strong id="addedCount">-</strong>
+        </article>
+        <article>
+          <span>Removed</span>
+          <strong id="removedCount">-</strong>
+        </article>
+        <article>
+          <span>Changed rows</span>
+          <strong id="changedRowsCount">-</strong>
+        </article>
+        <article>
+          <span>Changed cells</span>
+          <strong id="changedCellsCount">-</strong>
+        </article>
+      </section>
+
+      <section class="results">
+        <div class="tabs" role="tablist" aria-label="Diff results">
+          <button class="tab active" data-tab="changed" type="button">Changed</button>
+          <button class="tab" data-tab="added" type="button">Added</button>
+          <button class="tab" data-tab="removed" type="button">Removed</button>
+          <button class="tab" data-tab="duplicates" type="button">Duplicates</button>
+        </div>
+
+        <div class="downloads" id="downloads"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead id="resultHead">
+              <tr><th>Result</th></tr>
+            </thead>
+            <tbody id="resultBody">
+              <tr><td class="muted">No comparison yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>
+
